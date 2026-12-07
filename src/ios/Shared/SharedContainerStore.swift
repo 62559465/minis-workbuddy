@@ -11,6 +11,31 @@ enum SharedContainerStore {
         UserDefaults(suiteName: appGroupID)
     }
 
+    /// The App Group container, or a sandbox fallback when it is unavailable.
+    ///
+    /// [T-unsigned-install-appgroup-crash] A build with `CODE_SIGNING_ALLOWED=NO`
+    /// (unsigned, e.g. installed through TrollStore) carries no entitlements, so
+    /// `containerURL(forSecurityApplicationGroupIdentifier:)` returns nil. The
+    /// old code force-unwrapped that result and the app trapped during
+    /// `MinisApp.init()` → `SoulStore.refreshCache()`, crashing on every launch.
+    /// Everything under this root is user data, so falling back to Application
+    /// Support keeps the app usable; the FileProvider extension simply stays
+    /// inert because it cannot see the same container without the entitlement.
+    static let appGroupContainer: URL = {
+        let fm = FileManager.default
+        if let container = fm.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) {
+            return container
+        }
+        // NSLog (not AppLogger): this file is also compiled into the Share
+        // Extension target, which does not link AppLogger.
+        NSLog("[Minis] App Group container unavailable (no entitlement); using sandbox fallback")
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        let url = base.appendingPathComponent("AppGroupFallback", isDirectory: true)
+        try? fm.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }()
+
     /// Directory in the shared container for transferring attachment files.
     static var sharedFileDirectory: URL? {
         FileManager.default
