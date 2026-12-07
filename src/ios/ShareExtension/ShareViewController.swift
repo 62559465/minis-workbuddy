@@ -96,9 +96,9 @@ class ShareViewController: UIViewController {
 
     // MARK: - Redirect to main app
 
-    /// Opens `minis://share` through the UIApplication found in the responder
-    /// chain. `done` runs on the main thread once the open reported back, or
-    /// at once when it could not be attempted.
+    /// Opens `minis://share` via the responder that can handle `openURL:`.
+    /// `done` runs on the main thread once the open has been attempted (or as
+    /// soon as it is clear no responder can handle it).
     private func openHostApp(_ done: @escaping () -> Void) {
         guard let url = URL(string: "minis://share") else {
             NSLog("[ShareExt] ERROR: Failed to create minis://share URL")
@@ -106,27 +106,27 @@ class ShareViewController: UIViewController {
             return
         }
 
+        // App Extensions do NOT have a UIApplication instance, so the previous
+        // `responder as? UIApplication` check never matched and the host app
+        // was never opened. The system puts a proxy in the responder chain
+        // that responds to `openURL:`; check for the ABILITY to respond and
+        // message it via `perform`. This is the canonical share-extension
+        // open-URL pattern and works on every supported iOS version.
         let selectorOpenURL = sel_registerName("openURL:")
         var responder: UIResponder? = self
-        while responder != nil {
-            if let application = responder as? UIApplication {
-                NSLog("[ShareExt] Found UIApplication in responder chain, opening URL")
-                if #available(iOS 18.0, *) {
-                    application.open(url, options: [:]) { success in
-                        NSLog("[ShareExt] open reported: %@", success ? "true" : "false")
-                        DispatchQueue.main.async { done() }
-                    }
-                } else {
-                    application.perform(selectorOpenURL, with: url)
-                    done()
-                }
+        while let candidate = responder {
+            if candidate.responds(to: selectorOpenURL) {
+                NSLog("[ShareExt] Found openURL: responder, opening minis://share")
+                candidate.perform(selectorOpenURL, with: url)
+                done()
                 return
             }
-            responder = responder?.next
+            responder = candidate.next
         }
-        // The share is saved; the app picks it up the next time it is opened
-        // (ShareCoordinator.checkForPendingShare).
-        NSLog("[ShareExt] WARNING: UIApplication not found in responder chain!")
+        // Nothing can open the URL. The share is still saved in the App Group
+        // container; the main app picks it up via
+        // ShareCoordinator.checkForPendingShare() on its next launch.
+        NSLog("[ShareExt] WARNING: no openURL: responder found; app will pick up share on next launch")
         done()
     }
 }
