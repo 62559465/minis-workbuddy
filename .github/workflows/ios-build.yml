@@ -57,6 +57,9 @@ jobs:
 
       - name: Build native dependencies
         working-directory: base
+        env:
+          GOTOOLCHAIN: go1.25.14
+          GOEXPERIMENT: jsonv2
         run: |
           set -e
           ./deps/build_lame.sh
