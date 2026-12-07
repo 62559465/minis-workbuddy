@@ -36,6 +36,39 @@ enum SharedContainerStore {
         return url
     }()
 
+    /// One-time migration for installs that previously ran without the App Group
+    /// entitlement (sandbox fallback) and now have a real container. Moves the
+    /// fallback payload into the App Group so chats / shared files are not lost.
+    /// Safe to call on every launch: it no-ops when there is nothing to move.
+    static func migrateSandboxFallbackIfNeeded() {
+        let fm = FileManager.default
+        guard let container = fm.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) else { return }
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        let legacy = base.appendingPathComponent("AppGroupFallback", isDirectory: true)
+        guard fm.fileExists(atPath: legacy.path) else { return }
+        for name in ["MinisFileProvider", "MinisConfig"] {
+            let src = legacy.appendingPathComponent(name, isDirectory: true)
+            let dst = container.appendingPathComponent(name, isDirectory: true)
+            guard fm.fileExists(atPath: src.path) else { continue }
+            if !fm.fileExists(atPath: dst.path) {
+                try? fm.moveItem(at: src, to: dst)
+                continue
+            }
+            if let items = try? fm.contentsOfDirectory(at: src, includingPropertiesForKeys: nil) {
+                for item in items {
+                    let target = dst.appendingPathComponent(item.lastPathComponent)
+                    if !fm.fileExists(atPath: target.path) {
+                        try? fm.moveItem(at: item, to: target)
+                    }
+                }
+            }
+            try? fm.removeItem(at: src)
+        }
+        try? fm.removeItem(at: legacy)
+        NSLog("[Minis] migrated sandbox fallback into the App Group container")
+    }
+
     /// Directory in the shared container for transferring attachment files.
     static var sharedFileDirectory: URL? {
         FileManager.default

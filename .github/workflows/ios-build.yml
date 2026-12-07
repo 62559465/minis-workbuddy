@@ -76,6 +76,27 @@ jobs:
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 
+      - name: Sign with entitlements (ad-hoc)
+        working-directory: base
+        run: |
+          set -e
+          APP=build/Build/Products/Release-iphoneos/Minis.app
+          # Nested code first (frameworks, then extensions), the app last.
+          # CODE_SIGNING_ALLOWED=NO above leaves the bundle unsigned, which means
+          # no entitlements blob; without it the App Group container resolves to
+          # nil and the app traps at launch (and Files/Share integration is dead).
+          for fw in "$APP"/Frameworks/*.framework; do
+            codesign --force --sign - "$fw"
+          done
+          codesign --force --sign - --entitlements src/ios/ShareExtension/ShareExtension.entitlements "$APP/PlugIns/MinisShare.appex"
+          codesign --force --sign - --entitlements src/ios/FileProvider/FileProvider.entitlements "$APP/PlugIns/MinisFileProvider.appex"
+          codesign --force --sign - --entitlements src/ios/AgentWidget/AgentWidget.entitlements "$APP/PlugIns/AgentWidgetExtension.appex"
+          codesign --force --sign - --entitlements src/ios/Minis.entitlements "$APP"
+          echo "== main app entitlements =="
+          codesign -d --entitlements :- "$APP" || true
+          echo "== share extension entitlements =="
+          codesign -d --entitlements :- "$APP/PlugIns/MinisShare.appex" || true
+
       - name: Package IPA
         working-directory: base
         run: |

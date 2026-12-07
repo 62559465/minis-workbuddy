@@ -169,6 +169,9 @@ struct MinisApp: App {
         // @State initializer (evaluated at ContentView instantiation, before any
         // .onAppear refresh) locks the sidebar title to the default even when the
         // user set a custom name. refreshCache() only reads the tiny SOUL.md file.
+        // Runs the sandbox→AppGroup migration first so a build that previously
+        // ran without the entitlement still finds its chats/files.
+        SharedContainerStore.migrateSandboxFallbackIfNeeded()
         SoulStore.refreshCache()
         // Pre-warm KaTeX WKWebView as fallback for formulas SwiftMath can't render
         KaTeXRenderer.shared.warmUp()
