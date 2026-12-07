@@ -1,0 +1,87 @@
+name: Build Minis (WorkBuddy)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 240
+    steps:
+      - name: Checkout patched source
+        uses: actions/checkout@v4
+        with:
+          path: patched
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+
+      - name: Install Homebrew dependencies
+        run: brew install ninja llvm libarchive pkg-config go meson
+
+      - name: Download Metal toolchain
+        run: sudo xcodebuild -downloadComponent MetalToolchain || true
+
+      - name: Clone upstream with submodules
+        run: |
+          git clone --depth 1 https://github.com/OpenMinis/OpenMinis.git base
+          cd base
+          git submodule update --init --recursive
+
+      - name: Overlay patched sources
+        run: rsync -a --exclude='.git' patched/ base/
+
+      - name: Prepare build customization
+        working-directory: base
+        run: cp src/ios/Configs/ProviderCustomization.xcconfig.example src/ios/Configs/ProviderCustomization.xcconfig
+
+      - name: Restore native dependency cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            base/deps/lame-build
+            base/deps/frameworks
+            base/deps/libs
+            base/deps/include
+            base/deps/resources
+          key: minis-ios-deps-v1
+
+      - name: Build native dependencies
+        working-directory: base
+        run: |
+          set -e
+          ./deps/build_lame.sh
+          ./deps/build_ffmpeg.sh
+          ./deps/build_ish.sh
+          ./deps/prepare_alpine_rootfs.sh
+          ./deps/build_rclone_ios.sh
+
+      - name: Build app (unsigned)
+        working-directory: base
+        run: |
+          xcodebuild -project src/ios/Minis.xcodeproj -scheme Minis \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+
+      - name: Package IPA
+        working-directory: base
+        run: |
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/Minis.app out/Payload/
+          cd out
+          zip -qry Minis-WorkBuddy-unsigned.ipa Payload
+          shasum -a 256 Minis-WorkBuddy-unsigned.ipa > Minis-WorkBuddy-unsigned.ipa.sha256
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Minis-WorkBuddy-unsigned
+          path: |
+            base/out/Minis-WorkBuddy-unsigned.ipa
+            base/out/Minis-WorkBuddy-unsigned.ipa.sha256
+          retention-days: 14
