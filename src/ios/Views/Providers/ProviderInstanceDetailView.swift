@@ -2085,9 +2085,7 @@ struct WorkBuddyBenefitsSection: View {
         Section {
             if let quota {
                 totalRow(quota)
-                ForEach(quota.accounts) { account in
-                    accountRow(account)
-                }
+                accountGroups(quota)
                 if quota.accounts.isEmpty {
                     Text("Hub 里没有可用的 WorkBuddy 账号")
                         .font(.footnote)
@@ -2171,6 +2169,31 @@ struct WorkBuddyBenefitsSection: View {
         }
     }
 
+    /// Split accounts into a CN (国内区) group and an INTL (国际区) group.
+    /// Each group gets a small caption header; accounts keep their existing row.
+    private func accountGroups(_ quota: WorkBuddyQuotaSnapshot) -> some View {
+        let cn = quota.accounts.filter { $0.realm.lowercased() == "cn" }
+        let intl = quota.accounts.filter { $0.realm.lowercased() != "cn" }
+        return Group {
+            if !cn.isEmpty {
+                Text("国内区 · CN")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                ForEach(cn) { account in
+                    accountRow(account)
+                }
+            }
+            if !intl.isEmpty {
+                Text("国际区 · INTL")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                ForEach(intl) { account in
+                    accountRow(account)
+                }
+            }
+        }
+    }
+
     private func accountRow(_ account: WorkBuddyQuotaAccount) -> some View {
         HStack(spacing: 10) {
             Circle()
@@ -2205,7 +2228,8 @@ struct WorkBuddyBenefitsSection: View {
         } else {
             checkin = "今日未签到"
         }
-        return "\(realm) · \(checkin)"
+        let gained = status.todayCredit > 0 ? " · 今日领 \(wbCredits(status.todayCredit))" : ""
+        return "\(realm) · \(checkin)\(gained)"
     }
 
     private func refresh() async {
