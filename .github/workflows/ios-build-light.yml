@@ -1,0 +1,90 @@
+name: Build Minis Share Extension (Light)
+
+# Lightweight build for the share-jump fix only.
+# Compiles just the MinisShare extension and swaps it into an existing
+# Minis.app, avoiding the ~20min native dependency rebuild (FFmpeg/ish/rclone).
+# Uses the full build's IPA from a previous artifact as the base.
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_run_id:
+        description: 'Run ID of a successful full build to use as base (e.g. 47827529145)'
+        required: true
+        default: '47827529145'
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Checkout patched source
+        uses: actions/checkout@v4
+        with:
+          path: patched
+          ref: fix/share-jump-openurl
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+
+      - name: Clone upstream with submodules
+        run: |
+          git clone --depth 1 https://github.com/OpenMinis/OpenMinis.git base
+          cd base
+          git submodule update --init --recursive
+
+      - name: Overlay patched sources
+        run: rsync -a --exclude='.git' patched/ base/
+
+      - name: Prepare build customization
+        working-directory: base
+        run: cp src/ios/Configs/ProviderCustomization.xcconfig.example src/ios/Configs/ProviderCustomization.xcconfig
+
+      - name: Build MinisShare extension only
+        working-directory: base
+        run: |
+          xcodebuild -project src/ios/Minis.xcodeproj -scheme MinisShare \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath build-share \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+
+      - name: Download base IPA artifact
+        working-directory: base
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_RUN: ${{ github.event.inputs.base_run_id }}
+        run: |
+          set -e
+          gh run download "$BASE_RUN" -n Minis-WorkBuddy-unsigned -D base-artifact
+          ls -la base-artifact
+
+      - name: Swap extension into app and re-sign
+        working-directory: base
+        run: |
+          set -e
+          mkdir -p stage
+          cd stage
+          unzip -q ../base-artifact/Minis-WorkBuddy-unsigned.ipa
+          APP=Payload/Minis.app
+          NEWEXE=$(find ../build-share -name 'MinisShare.appex' -type d | head -1)
+          echo "new extension: $NEWEXE"
+          # Replace the share extension bundle
+          rm -rf "$APP/PlugIns/MinisShare.appex"
+          cp -R "$NEWEXE" "$APP/PlugIns/MinisShare.appex"
+          # Ad-hoc sign nested code, then the app
+          codesign --force --sign - --entitlements ../src/ios/ShareExtension/ShareExtension.entitlements "$APP/PlugIns/MinisShare.appex"
+          codesign --force --sign - "$APP"
+          # Repackage
+          zip -qry Minis-WorkBuddy-sharefix-light.ipa Payload
+          shasum -a 256 Minis-WorkBuddy-sharefix-light.ipa > Minis-WorkBuddy-sharefix-light.ipa.sha256
+
+      - name: Upload light IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Minis-WorkBuddy-sharefix-light
+          path: |
+            base/stage/Minis-WorkBuddy-sharefix-light.ipa
+            base/stage/Minis-WorkBuddy-sharefix-light.ipa.sha256
+          retention-days: 14
