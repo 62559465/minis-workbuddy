@@ -21,7 +21,12 @@ jobs:
           xcodebuild -version
 
       - name: Install Homebrew dependencies
-        run: brew install ninja llvm libarchive pkg-config go meson
+        run: brew install ninja llvm lld libarchive pkg-config go meson
+
+      - name: Add LLVM tools to PATH
+        run: |
+          echo "/opt/homebrew/opt/llvm/bin" >> "$GITHUB_PATH"
+          echo "/opt/homebrew/opt/lld/bin" >> "$GITHUB_PATH"
 
       - name: Download Metal toolchain
         run: sudo xcodebuild -downloadComponent MetalToolchain || true
