@@ -651,6 +651,13 @@ struct MinisApp: App {
                         logger.info("appPhase=active instanceId=\(inst.id.prefix(8)) type=\(inst.type.rawValue) cred=\(inst.cred) enabled=\(inst.enabled) hasApiKey=\(hasKey) hasOAuthToken=\(hasOAuthTok) hasManualOAuth=\(hasManual)")
                     }
                 }
+
+                // [T-workbuddy-auto-checkin] 打开 App / 回到前台自动执行 WorkBuddy
+                // 每日签到与福利。Hub 端当天幂等、客户端按日去重，失败静默；
+                // 单独包一个 Task，不把网络等待塞进启动路径。
+                Task {
+                    await WorkBuddyBenefitsAPI.autoCheckinOnForeground()
+                }
             }
             // Trigger iCloud sync on foreground resume: fetch remote changes + send local dirty records.
             // Route to whichever engine is active. v1 must stay quiet whenever

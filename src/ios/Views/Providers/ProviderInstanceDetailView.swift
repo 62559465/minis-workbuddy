@@ -344,6 +344,12 @@ struct ProviderInstanceDetailView: View {
             // instance or one without a credential.
             ProviderQuotaSection(instance: instance, consoleURL: $quotaConsoleURL)
 
+            // MARK: WorkBuddy Benefits (M3/M4)
+            // 积分池与每日签到面板，直连 Hub 的 /v1/workbuddy/* 端点。
+            if instance.providerType == .workBuddy {
+                WorkBuddyBenefitsSection(instance: instance)
+            }
+
             // MARK: Thinking Rules (Phase 2 §3)
             // Placed directly above Models because a rule's scope is written against
             // model ids — having the model list in view while authoring a pattern is
@@ -2057,4 +2063,190 @@ struct ModelRefreshSummary {
             isProblem = true
         }
     }
+}
+
+// MARK: - WorkBuddy Hub Benefits (M3/M4)
+
+/// WorkBuddy 的积分 / 每日签到面板，插在服务商详情页的 Quota 区块之后。
+/// 直接调用 Hub 的 `/v1/workbuddy/*` 端点，让 iOS 端与 Web 看板看到同一份
+/// 积分与签到状态；不经过通用 Quota 适配器。
+struct WorkBuddyBenefitsSection: View {
+    let instance: ProviderInstance
+
+    @AppStorage(WorkBuddyBenefitsAPI.autoCheckinKey) private var autoCheckinEnabled = true
+    @State private var quota: WorkBuddyQuotaSnapshot?
+    @State private var statuses: [WorkBuddyCheckinAccount] = []
+    @State private var isLoading = false
+    @State private var isCheckingIn = false
+    @State private var errorText: String?
+    @State private var resultText: String?
+
+    var body: some View {
+        Section {
+            if let quota {
+                totalRow(quota)
+                ForEach(quota.accounts) { account in
+                    accountRow(account)
+                }
+                if quota.accounts.isEmpty {
+                    Text("Hub 里没有可用的 WorkBuddy 账号")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            } else if isLoading {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("正在读取积分…")
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Toggle("打开 App 自动签到", isOn: $autoCheckinEnabled)
+
+            Button {
+                Task { await runCheckin() }
+            } label: {
+                HStack(spacing: 6) {
+                    if isCheckingIn {
+                        ProgressView().controlSize(.small)
+                    }
+                    Text(isCheckingIn ? "正在签到…" : "立即签到")
+                }
+            }
+            .disabled(isCheckingIn)
+
+            if let resultText {
+                Label(resultText, systemImage: "checkmark.circle")
+                    .font(.footnote)
+                    .foregroundStyle(.green)
+            }
+            if let errorText {
+                Label(errorText, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
+        } header: {
+            HStack {
+                Text("WorkBuddy 积分与签到")
+                Spacer()
+                Button {
+                    Task { await refresh() }
+                } label: {
+                    if isLoading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.caption)
+                    }
+                }
+                .disabled(isLoading || isCheckingIn)
+            }
+        } footer: {
+            Text("打开 Minis 或回到前台时会自动完成每日签到与福利（当天只执行一次）；也可以随时手动签到。")
+                .font(.caption)
+        }
+        .task { await refresh() }
+    }
+
+    private func totalRow(_ quota: WorkBuddyQuotaSnapshot) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("剩余积分")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(wbCredits(quota.totalRemain))
+                    .font(.title3.weight(.semibold))
+                    .monospacedDigit()
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text("已用 / 总量")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("\(wbCredits(quota.totalUsed)) / \(wbCredits(quota.totalSize))")
+                    .font(.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func accountRow(_ account: WorkBuddyQuotaAccount) -> some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(account.realm == "cn" ? Color.red.opacity(0.65) : Color.blue.opacity(0.65))
+                .frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(account.nickname)
+                    .font(.subheadline)
+                Text(detailLine(account))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(wbCredits(account.remain))
+                .font(.subheadline.weight(.medium))
+                .monospacedDigit()
+        }
+    }
+
+    private func detailLine(_ account: WorkBuddyQuotaAccount) -> String {
+        let realm = account.realm == "cn"
+            ? "CN"
+            : (account.realm == "intl" ? "INTL" : account.realm.uppercased())
+        guard let status = statuses.first(where: { $0.uid == account.uid }) else {
+            return realm
+        }
+        let checkin: String
+        if status.kind == "daily_chat" {
+            checkin = status.checkedIn ? "今日活跃已完成" : "今日活跃未完成"
+        } else if status.checkedIn {
+            checkin = status.streakDays > 0 ? "今日已签到 · 连登 \(status.streakDays) 天" : "今日已签到"
+        } else {
+            checkin = "今日未签到"
+        }
+        return "\(realm) · \(checkin)"
+    }
+
+    private func refresh() async {
+        isLoading = true
+        errorText = nil
+        defer { isLoading = false }
+        do {
+            async let quotaValue = WorkBuddyBenefitsAPI.fetchQuota(instance: instance)
+            async let statusValue = WorkBuddyBenefitsAPI.fetchCheckinStatus(instance: instance)
+            let (newQuota, newStatuses) = try await (quotaValue, statusValue)
+            quota = newQuota
+            statuses = newStatuses
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    private func runCheckin() async {
+        guard !isCheckingIn else { return }
+        isCheckingIn = true
+        errorText = nil
+        resultText = nil
+        defer { isCheckingIn = false }
+        do {
+            let report = try await WorkBuddyBenefitsAPI.checkin(instance: instance, auto: false)
+            if report.earned > 0 {
+                resultText = "签到完成，本次获得 \(wbCredits(report.earned)) 积分"
+            } else if let first = report.results.first {
+                resultText = first.message.isEmpty ? "今日已完成" : first.message
+            } else {
+                resultText = "没有可签到的账号"
+            }
+            await refresh()
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+}
+
+private func wbCredits(_ value: Double) -> String {
+    if value >= 1000 { return String(format: "%.0f", value) }
+    if value >= 100 { return String(format: "%.1f", value) }
+    return String(format: "%.2f", value)
 }

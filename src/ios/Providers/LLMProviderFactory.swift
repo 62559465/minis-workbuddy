@@ -478,3 +478,285 @@ enum LLMProviderFactory {
         return provider
     }
 }
+
+// MARK: - WorkBuddy Hub Benefits (M3/M4)
+
+/// Hub 返回的积分池明细（`GET /v1/workbuddy/quota`）。
+struct WorkBuddyQuotaSnapshot {
+    let unit: String
+    let accounts: [WorkBuddyQuotaAccount]
+    let totalRemain: Double
+    let totalUsed: Double
+    let totalSize: Double
+    let generatedISO: String
+}
+
+struct WorkBuddyQuotaAccount: Identifiable {
+    let uid: String
+    let nickname: String
+    let realm: String
+    let remain: Double
+    let used: Double
+    let size: Double
+    let isPaidUser: Bool
+
+    var id: String { uid }
+}
+
+/// Hub 的今日福利状态（`GET /v1/workbuddy/checkin/status`）。
+/// `kind` 为 `signin`（国内版：签到/连登/成长/旅行）或 `daily_chat`（国际版：每日活跃）。
+struct WorkBuddyCheckinAccount: Identifiable {
+    let uid: String
+    let nickname: String
+    let realm: String
+    let kind: String
+    let checkedIn: Bool
+    let streakDays: Int
+    let todayCredit: Double
+    let dailyCredit: Double
+    let autoDone: Bool
+    let autoPending: [String]
+
+    var id: String { uid }
+}
+
+struct WorkBuddyCheckinReport {
+    let date: String
+    let earned: Double
+    let results: [WorkBuddyCheckinResult]
+}
+
+struct WorkBuddyCheckinResult: Identifiable {
+    let uid: String
+    let nickname: String
+    let ok: Bool
+    let skipped: Bool
+    let message: String
+    let earned: Double
+
+    var id: String { uid }
+}
+
+/// WorkBuddy Hub 的每日福利接口封装。
+///
+/// 这三个端点返回的是 Hub 动态拼装的 JSON（部分字段直接透传上游），类型并不
+/// 完全稳定，例如 `streak_days` 有时是字符串。因此这里用 JSONSerialization
+/// 手动取值，而不是 Codable 强类型解码——单个字段漂移不应该让整块面板变成
+/// 「加载失败」。
+enum WorkBuddyBenefitsAPI {
+    /// 自动签到开关（`@AppStorage` 与后台任务共用）。
+    static let autoCheckinKey = "workBuddyAutoCheckinEnabled"
+
+    private static let defaultBase = "https://fondness-paparazzi-passage.ngrok-free.dev"
+    private static let autoDayKeyPrefix = "workBuddyAutoCheckinDay."
+    private static let log = AppLogger(category: "WorkBuddy")
+
+    enum BenefitsError: LocalizedError {
+        case badURL
+        case http(Int, String)
+        case malformed
+
+        var errorDescription: String? {
+            switch self {
+            case .badURL:
+                return "Hub 地址无效，请检查自定义 Base URL"
+            case .http(let code, let body):
+                let detail = body.trimmingCharacters(in: .whitespacesAndNewlines)
+                return detail.isEmpty ? "Hub 返回 HTTP \(code)" : "Hub 返回 HTTP \(code)：\(detail)"
+            case .malformed:
+                return "Hub 返回的数据无法解析"
+            }
+        }
+    }
+
+    /// 自动签到开关的默认值：从未设置过时视为开启。
+    static var autoCheckinEnabled: Bool {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: autoCheckinKey) == nil { return true }
+        return defaults.bool(forKey: autoCheckinKey)
+    }
+
+    // MARK: Requests
+
+    private static func makeRequest(instance: ProviderInstance, method: String, path: String) -> URLRequest? {
+        let resolved = instance.resolvedBaseURL(default: defaultBase)
+        var base = resolved.url
+        if resolved.appendV1 { base += "/v1" }
+        guard let url = URL(string: base + path) else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 45
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if method == "POST" {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        if let key = ProviderKeychainHelper.loadAPIKey(instanceId: instance.id), !key.isEmpty {
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        }
+        // 免费 ngrok 会把不带此头的请求重定向到浏览器警告页。
+        if url.absoluteString.contains("ngrok") {
+            request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
+        }
+        return request
+    }
+
+    private static func send(
+        instance: ProviderInstance,
+        method: String,
+        path: String,
+        body: [String: Any]? = nil
+    ) async throws -> [String: Any] {
+        guard var request = makeRequest(instance: instance, method: method, path: path) else {
+            throw BenefitsError.badURL
+        }
+        if let body {
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            let text = String(data: data.prefix(400), encoding: .utf8) ?? ""
+            throw BenefitsError.http(http.statusCode, text)
+        }
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw BenefitsError.malformed
+        }
+        return object
+    }
+
+    // MARK: Lenient value accessors
+
+    private static func string(_ value: Any?, fallback: String = "") -> String {
+        if let text = value as? String { return text }
+        if let number = value as? NSNumber { return number.stringValue }
+        return fallback
+    }
+
+    private static func double(_ value: Any?) -> Double {
+        if let number = value as? NSNumber { return number.doubleValue }
+        if let text = value as? String, let parsed = Double(text) { return parsed }
+        return 0
+    }
+
+    private static func int(_ value: Any?) -> Int {
+        Int(double(value))
+    }
+
+    private static func bool(_ value: Any?) -> Bool {
+        if let number = value as? NSNumber { return number.boolValue }
+        if let text = value as? String {
+            return ["1", "true", "yes"].contains(text.lowercased())
+        }
+        return false
+    }
+
+    private static func stringArray(_ value: Any?) -> [String] {
+        guard let array = value as? [Any] else { return [] }
+        return array.compactMap { $0 as? String }
+    }
+
+    // MARK: Endpoints
+
+    static func fetchQuota(instance: ProviderInstance) async throws -> WorkBuddyQuotaSnapshot {
+        let json = try await send(instance: instance, method: "GET", path: "/workbuddy/quota")
+        let rows = json["accounts"] as? [[String: Any]] ?? []
+        let accounts = rows.map { row -> WorkBuddyQuotaAccount in
+            let uid = string(row["uid"])
+            return WorkBuddyQuotaAccount(
+                uid: uid,
+                nickname: string(row["nickname"], fallback: String(uid.prefix(8))),
+                realm: string(row["realm"]),
+                remain: double(row["remain"]),
+                used: double(row["used"]),
+                size: double(row["size"]),
+                isPaidUser: bool(row["is_paid_user"])
+            )
+        }
+        let totals = json["totals"] as? [String: Any] ?? [:]
+        return WorkBuddyQuotaSnapshot(
+            unit: string(json["unit"], fallback: "credit"),
+            accounts: accounts,
+            totalRemain: double(totals["remain"]),
+            totalUsed: double(totals["used"]),
+            totalSize: double(totals["size"]),
+            generatedISO: string(json["generated_iso"])
+        )
+    }
+
+    static func fetchCheckinStatus(instance: ProviderInstance) async throws -> [WorkBuddyCheckinAccount] {
+        let json = try await send(instance: instance, method: "GET", path: "/workbuddy/checkin/status")
+        let rows = json["accounts"] as? [[String: Any]] ?? []
+        return rows.map { row -> WorkBuddyCheckinAccount in
+            let uid = string(row["uid"])
+            return WorkBuddyCheckinAccount(
+                uid: uid,
+                nickname: string(row["nickname"], fallback: String(uid.prefix(8))),
+                realm: string(row["realm"]),
+                kind: string(row["kind"]),
+                checkedIn: bool(row["checked_in"]),
+                streakDays: int(row["streak_days"]),
+                todayCredit: double(row["today_credit"]),
+                dailyCredit: double(row["daily_credit"]),
+                autoDone: bool(row["auto_done"]),
+                autoPending: stringArray(row["auto_pending"])
+            )
+        }
+    }
+
+    /// 执行签到 / 每日福利。Hub 端当天幂等：已完成的项直接跳过。
+    static func checkin(instance: ProviderInstance, auto: Bool) async throws -> WorkBuddyCheckinReport {
+        let json = try await send(
+            instance: instance,
+            method: "POST",
+            path: "/workbuddy/checkin",
+            body: ["auto": auto]
+        )
+        let results = (json["results"] as? [[String: Any]] ?? []).map { row -> WorkBuddyCheckinResult in
+            let uid = string(row["uid"])
+            return WorkBuddyCheckinResult(
+                uid: uid,
+                nickname: string(row["nickname"], fallback: String(uid.prefix(8))),
+                ok: bool(row["ok"]),
+                skipped: bool(row["skipped"]),
+                message: string(row["msg"]),
+                earned: double(row["earned"])
+            )
+        }
+        return WorkBuddyCheckinReport(
+            date: string(json["date"]),
+            earned: double(json["earned"]),
+            results: results
+        )
+    }
+
+    /// 打开 App / 回到前台时调用：对每个启用的 WorkBuddy 实例执行一次当日签到。
+    /// Hub 端按账号当天幂等，客户端再按「实例 + 日期」去重一次，避免每次切前台
+    /// 都发请求；失败静默（Hub 有 10 分钟冷却，下次回前台会再试）。
+    @MainActor
+    static func autoCheckinOnForeground() async {
+        guard autoCheckinEnabled else { return }
+        let instances = ProviderConfigStore.shared.instances.filter {
+            $0.providerType == .workBuddy && $0.isEnabled
+        }
+        guard !instances.isEmpty else { return }
+        let defaults = UserDefaults.standard
+        let today = todayString()
+        for instance in instances {
+            let key = autoDayKeyPrefix + instance.id
+            if defaults.string(forKey: key) == today { continue }
+            do {
+                let report = try await checkin(instance: instance, auto: true)
+                defaults.set(today, forKey: key)
+                log.info("[WorkBuddy] auto checkin date=\(report.date) earned=\(report.earned) instances=\(instances.count)")
+            } catch {
+                log.warning("[WorkBuddy] auto checkin failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private static func todayString() -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: Date())
+    }
+}
