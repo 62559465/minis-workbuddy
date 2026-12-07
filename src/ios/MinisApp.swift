@@ -550,6 +550,18 @@ struct MinisApp: App {
 
                 ViewModelCache.shared.resumeAllStreamingUI()
 
+                // [T-share-foreground-backstop] Pick up a share handed over by the
+                // Share Extension even when its openURL hand-off did not reach the
+                // app. The extension always writes the PendingShare record into the
+                // App Group container; the URL is only a wake-up ping. On some
+                // iOS versions / install paths that ping is dropped, so a share
+                // made while the app was alive in the background stayed invisible
+                // until the app was cold-launched. Check the container on every
+                // foreground return so the content shows up the moment the user
+                // switches back. `checkForPendingShare` already applies the 300s
+                // staleness cutoff and coalesces duplicate raises.
+                ShareCoordinator.shared.checkForPendingShare()
+
                 SessionLockStore.shared.evaluateAppLock()
 
                 CrashReporter.shared.onAppLaunch()

@@ -96,9 +96,15 @@ class ShareViewController: UIViewController {
 
     // MARK: - Redirect to main app
 
-    /// Opens `minis://share` via the responder that can handle `openURL:`.
-    /// `done` runs on the main thread once the open has been attempted (or as
-    /// soon as it is clear no responder can handle it).
+    /// Opens `minis://share` by finding the UIApplication proxy the system
+    /// places in the responder chain.
+    ///
+    /// CRITICAL: `openURL(_:)` / `perform(openURL:)` is a NO-OP when the app is
+    /// built with the iOS 18+ SDK — even when running on iOS 17. This build uses
+    /// the iOS 26.5 SDK, so the two previous fixes (both based on that selector)
+    /// never reached the host app. Use the URL-context based
+    /// `open(_:options:completionHandler:)` API instead: it works on every
+    /// supported iOS version and is not deprecated.
     private func openHostApp(_ done: @escaping () -> Void) {
         guard let url = URL(string: "minis://share") else {
             NSLog("[ShareExt] ERROR: Failed to create minis://share URL")
@@ -106,27 +112,39 @@ class ShareViewController: UIViewController {
             return
         }
 
-        // App Extensions do NOT have a UIApplication instance, so the previous
-        // `responder as? UIApplication` check never matched and the host app
-        // was never opened. The system puts a proxy in the responder chain
-        // that responds to `openURL:`; check for the ABILITY to respond and
-        // message it via `perform`. This is the canonical share-extension
-        // open-URL pattern and works on every supported iOS version.
-        let selectorOpenURL = sel_registerName("openURL:")
+        // Strategy 1: find the UIApplication proxy and use the modern API.
         var responder: UIResponder? = self
         while let candidate = responder {
-            if candidate.responds(to: selectorOpenURL) {
-                NSLog("[ShareExt] Found openURL: responder, opening minis://share")
-                candidate.perform(selectorOpenURL, with: url)
-                done()
+            if let application = candidate as? UIApplication {
+                NSLog("[ShareExt] Found UIApplication, opening minis://share via open(_:options:)")
+                application.open(url, options: [:]) { success in
+                    NSLog("[ShareExt] open reported: %@", success ? "true" : "false")
+                    DispatchQueue.main.async { done() }
+                }
                 return
             }
             responder = candidate.next
         }
-        // Nothing can open the URL. The share is still saved in the App Group
-        // container; the main app picks it up via
-        // ShareCoordinator.checkForPendingShare() on its next launch.
-        NSLog("[ShareExt] WARNING: no openURL: responder found; app will pick up share on next launch")
+
+        // Strategy 2: last resort for builds/chains that only expose an
+        // openURL:-capable proxy. This may be a no-op with the new SDK, but it
+        // is harmless and keeps older toolchains working.
+        let selectorOpenURL = sel_registerName("openURL:")
+        var fallback: UIResponder? = self
+        while let candidate = fallback {
+            if candidate.responds(to: selectorOpenURL) {
+                NSLog("[ShareExt] Fallback: perform openURL: on %@", String(describing: type(of: candidate)))
+                candidate.perform(selectorOpenURL, with: url)
+                done()
+                return
+            }
+            fallback = candidate.next
+        }
+
+        // No opener found. The share is still saved in the App Group container;
+        // the main app picks it up on foreground/launch via
+        // ShareCoordinator.checkForPendingShare().
+        NSLog("[ShareExt] WARNING: no app opener found; share buffered, app will pick it up on foreground/launch")
         done()
     }
 }
