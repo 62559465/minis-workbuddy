@@ -2176,21 +2176,31 @@ struct WorkBuddyBenefitsSection: View {
         let intl = quota.accounts.filter { $0.realm.lowercased() != "cn" }
         return Group {
             if !cn.isEmpty {
-                Text("国内区 · CN")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                groupHeader("国内区 · CN", remain: cn.reduce(0) { $0 + $1.remain })
                 ForEach(cn) { account in
                     accountRow(account)
                 }
             }
             if !intl.isEmpty {
-                Text("国际区 · INTL")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                groupHeader("国际区 · INTL", remain: intl.reduce(0) { $0 + $1.remain })
                 ForEach(intl) { account in
                     accountRow(account)
                 }
             }
+        }
+    }
+
+    /// Group caption with that region's remaining-credit subtotal.
+    private func groupHeader(_ title: String, remain: Double) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text("剩余 \(wbCredits(remain))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
         }
     }
 
