@@ -76,6 +76,26 @@ enum SharedContainerStore {
             .appendingPathComponent("ShareExtension", isDirectory: true)
     }
 
+    /// Append a one-line diagnostic from the Share Extension into a file in the
+    /// shared container. The extension is a separate process whose NSLog does
+    /// NOT reach the main app's log file, so this is the only reliable way to
+    /// learn what openHostApp actually did. Read back on next foreground.
+    static func appendShareDiag(_ line: String) {
+        guard let dir = sharedFileDirectory else { return }
+        let fm = FileManager.default
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("share-diag.log")
+        let ts = ISO8601DateFormatter().string(from: Date())
+        let text = "[\(ts)] \(line)\n"
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            if let data = text.data(using: .utf8) { try? handle.write(contentsOf: data) }
+            try? handle.close()
+        } else {
+            try? text.write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+
     // MARK: - Write (called by Share Extension)
 
     static func savePendingShare(_ share: PendingShare) {

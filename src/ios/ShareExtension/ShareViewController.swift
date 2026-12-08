@@ -106,7 +106,9 @@ class ShareViewController: UIViewController {
     /// `open(_:options:completionHandler:)` API instead: it works on every
     /// supported iOS version and is not deprecated.
     private func openHostApp(_ done: @escaping () -> Void) {
+        SharedContainerStore.appendShareDiag("openHostApp entered")
         guard let url = URL(string: "minis://share") else {
+            SharedContainerStore.appendShareDiag("ERROR: failed to create minis://share URL")
             NSLog("[ShareExt] ERROR: Failed to create minis://share URL")
             done()
             return
@@ -114,10 +116,14 @@ class ShareViewController: UIViewController {
 
         // Strategy 1: find the UIApplication proxy and use the modern API.
         var responder: UIResponder? = self
+        var chain: [String] = []
         while let candidate = responder {
+            chain.append(String(describing: type(of: candidate)))
             if let application = candidate as? UIApplication {
+                SharedContainerStore.appendShareDiag("Found UIApplication in chain \(chain); calling open(_:options:)")
                 NSLog("[ShareExt] Found UIApplication, opening minis://share via open(_:options:)")
                 application.open(url, options: [:]) { success in
+                    SharedContainerStore.appendShareDiag("open(_:options:) reported success=\(success)")
                     NSLog("[ShareExt] open reported: %@", success ? "true" : "false")
                     DispatchQueue.main.async { done() }
                 }
@@ -125,6 +131,7 @@ class ShareViewController: UIViewController {
             }
             responder = candidate.next
         }
+        SharedContainerStore.appendShareDiag("No UIApplication in responder chain: \(chain.joined(separator: " -> "))")
 
         // Strategy 2: last resort for builds/chains that only expose an
         // openURL:-capable proxy. This may be a no-op with the new SDK, but it
@@ -133,6 +140,7 @@ class ShareViewController: UIViewController {
         var fallback: UIResponder? = self
         while let candidate = fallback {
             if candidate.responds(to: selectorOpenURL) {
+                SharedContainerStore.appendShareDiag("Fallback: performing openURL: on \(type(of: candidate))")
                 NSLog("[ShareExt] Fallback: perform openURL: on %@", String(describing: type(of: candidate)))
                 candidate.perform(selectorOpenURL, with: url)
                 done()
@@ -144,6 +152,7 @@ class ShareViewController: UIViewController {
         // No opener found. The share is still saved in the App Group container;
         // the main app picks it up on foreground/launch via
         // ShareCoordinator.checkForPendingShare().
+        SharedContainerStore.appendShareDiag("WARNING: no app opener found; share buffered only")
         NSLog("[ShareExt] WARNING: no app opener found; share buffered, app will pick it up on foreground/launch")
         done()
     }

@@ -221,6 +221,7 @@ final class ShareCoordinator: ObservableObject {
     /// Check for stale pending shares on app launch (e.g. if the extension wrote one but the URL didn't fire).
     func checkForPendingShare() {
         shareLog.info("[Share] checkForPendingShare called")
+        logShareExtensionDiagnostics()
         if let pending = SharedContainerStore.loadPendingShare() {
             let age = Date().timeIntervalSince(pending.timestamp)
             shareLog.info("[Share] Found pending share: \(pending.items.count) items, age=\(String(format: "%.1f", age))s")
@@ -234,5 +235,20 @@ final class ShareCoordinator: ObservableObject {
         } else {
             shareLog.info("[Share] No pending share found")
         }
+    }
+
+    /// The Share Extension runs in its own process; its NSLog never reaches the
+    /// main app's log file. It appends its openHostApp steps to
+    /// `share-diag.log` in the App Group container instead. Surface them here
+    /// (then truncate) so the main log shows what the extension actually did.
+    private func logShareExtensionDiagnostics() {
+        guard let dir = SharedContainerStore.sharedFileDirectory else { return }
+        let url = dir.appendingPathComponent("share-diag.log")
+        guard let text = try? String(contentsOf: url, encoding: .utf8),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        for line in text.split(separator: "\n") {
+            shareLog.info("[ShareExtDiag] \(line)")
+        }
+        try? FileManager.default.removeItem(at: url)
     }
 }
