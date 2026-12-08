@@ -2192,7 +2192,7 @@ struct WorkBuddyBenefitsSection: View {
 
     /// Group caption with that region's remaining-credit subtotal.
     private func groupHeader(_ title: String, remain: Double) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .center, spacing: 6) {
             Text(title)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -2202,13 +2202,16 @@ struct WorkBuddyBenefitsSection: View {
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
         }
+        .frame(height: 20)
     }
 
     private func accountRow(_ account: WorkBuddyQuotaAccount) -> some View {
-        HStack(spacing: 10) {
+        HStack(alignment: .center, spacing: 10) {
             Circle()
                 .fill(account.realm == "cn" ? Color.red.opacity(0.65) : Color.blue.opacity(0.65))
                 .frame(width: 8, height: 8)
+                .frame(alignment: .center)
+                .padding(.bottom, 8) // align dot with the nickname line
             VStack(alignment: .leading, spacing: 2) {
                 Text(account.nickname)
                     .font(.subheadline)
@@ -2216,11 +2219,13 @@ struct WorkBuddyBenefitsSection: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            Spacer()
+            Spacer(minLength: 8)
             Text(wbCredits(account.remain))
                 .font(.subheadline.weight(.medium))
                 .monospacedDigit()
+                .frame(alignment: .trailing)
         }
+        .frame(minHeight: 44)
     }
 
     private func detailLine(_ account: WorkBuddyQuotaAccount) -> String {
