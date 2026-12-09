@@ -2147,8 +2147,8 @@ struct WorkBuddyBenefitsSection: View {
     }
 
     private func totalRow(_ quota: WorkBuddyQuotaSnapshot) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text("剩余积分")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -2156,8 +2156,8 @@ struct WorkBuddyBenefitsSection: View {
                     .font(.title3.weight(.semibold))
                     .monospacedDigit()
             }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 2) {
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 4) {
                 Text("已用 / 总量")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -2165,6 +2165,7 @@ struct WorkBuddyBenefitsSection: View {
                     .font(.footnote)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
+                    .frame(minHeight: 22, alignment: .bottom) // align baseline with the big number
             }
         }
     }
@@ -2210,8 +2211,6 @@ struct WorkBuddyBenefitsSection: View {
             Circle()
                 .fill(account.realm == "cn" ? Color.red.opacity(0.65) : Color.blue.opacity(0.65))
                 .frame(width: 8, height: 8)
-                .frame(alignment: .center)
-                .padding(.bottom, 8) // align dot with the nickname line
             VStack(alignment: .leading, spacing: 2) {
                 Text(account.nickname)
                     .font(.subheadline)
@@ -2223,9 +2222,8 @@ struct WorkBuddyBenefitsSection: View {
             Text(wbCredits(account.remain))
                 .font(.subheadline.weight(.medium))
                 .monospacedDigit()
-                .frame(alignment: .trailing)
         }
-        .frame(minHeight: 44)
+        .padding(.vertical, 4)
     }
 
     private func detailLine(_ account: WorkBuddyQuotaAccount) -> String {
