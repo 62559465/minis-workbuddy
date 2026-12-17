@@ -19,12 +19,12 @@ workflows:
         - pattern: build/1.16-workbuddy
           include: true
           source: true
-    checkout:
-      path: patched
     scripts:
       - name: Select Xcode and install Homebrew dependencies
         script: |
           set -e
+          cd "$CM_BUILD_DIR"
+          git clone --depth 1 --branch build/1.16-workbuddy "https://github.com/62559465/minis-workbuddy.git" patched
           sudo xcode-select -s /Applications/Xcode.app
           xcodebuild -version
           brew install ninja llvm lld libarchive pkg-config go meson
