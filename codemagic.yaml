@@ -5,7 +5,7 @@ workflows:
   minis-ios:
     name: Minis 1.16 WorkBuddy (ad-hoc IPA)
     instance_type: mac_mini_m2
-    max_build_duration: 240
+    max_build_duration: 120
     environment:
       vars:
         GOTOOLCHAIN: go1.25.14
