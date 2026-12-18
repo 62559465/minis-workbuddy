@@ -54,6 +54,7 @@ workflows:
           set -e
           cd "$CM_BUILD_DIR/base"
           ./deps/fetch_aot_images.sh deps
+      - name: Build native dependencies
         script: |
           set -e
           cd "$CM_BUILD_DIR/base"
