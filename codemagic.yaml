@@ -49,7 +49,11 @@ workflows:
           cd "$CM_BUILD_DIR/base"
           find deps -type f \( -name '*.sh' -o -name 'configure' -o -name 'config.guess' -o -name 'config.sub' -o -name 'ltmain.sh' -o -name 'install-sh' -o -name 'compile' -o -name 'depcomp' -o -name 'missing' -o -name '*.py' \) -exec chmod +x {} +
           chmod +x deps/*.sh
-      - name: Build native dependencies
+      - name: Download AOJIT images (abi bd14aa62)
+        script: |
+          set -e
+          cd "$CM_BUILD_DIR/base"
+          ./deps/fetch_aot_images.sh deps
         script: |
           set -e
           cd "$CM_BUILD_DIR/base"
