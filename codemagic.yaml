@@ -1,9 +1,11 @@
-# Codemagic CI configuration for Minis 1.16 WorkBuddy build.
+# Codemagic CI configuration for Minis 1.17 WorkBuddy build.
 # Mirrors .github/workflows/ios-build.yml, adapted to Codemagic's macOS runner.
+# 1.17: public source (OpenMinis main 91901db, tag ios-v1.17-beta-build16) + WorkBuddy patches + 65 AOJIT images (abi bd14aa62).
+# MARKETING_VERSION bumped 1.16 -> 1.17.
 
 workflows:
   minis-ios:
-    name: Minis 1.16 WorkBuddy (ad-hoc IPA)
+    name: Minis 1.17 WorkBuddy (ad-hoc IPA)
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
@@ -16,7 +18,7 @@ workflows:
       events:
         - push
       branch_patterns:
-        - pattern: build/1.16-workbuddy
+        - pattern: build/1.17-workbuddy
           include: true
           source: true
     scripts:
@@ -24,12 +26,12 @@ workflows:
         script: |
           set -e
           cd "$CM_BUILD_DIR"
-          git clone --depth 1 --branch build/1.16-workbuddy "https://github.com/62559465/minis-workbuddy.git" patched
+          git clone --depth 1 --branch build/1.17-workbuddy "https://github.com/62559465/minis-workbuddy.git" patched
           sudo xcode-select -s /Applications/Xcode.app
           xcodebuild -version
           brew install ninja llvm lld libarchive pkg-config go meson
           xcodebuild -downloadComponent MetalToolchain || true
-      - name: Clone upstream 1.16 with real git submodules
+      - name: Clone upstream source (tag 1.16 == 1.17 source, commit 91901db) with real git submodules
         script: |
           set -e
           cd "$CM_BUILD_DIR"
@@ -91,8 +93,8 @@ workflows:
           mkdir -p out/Payload
           cp -R build/Build/Products/Release-iphoneos/Minis.app out/Payload/
           cd out
-          zip -qry Minis-1.16-WorkBuddy-unsigned.ipa Payload
-          shasum -a 256 Minis-1.16-WorkBuddy-unsigned.ipa > Minis-1.16-WorkBuddy-unsigned.ipa.sha256
+          zip -qry Minis-1.17-WorkBuddy-unsigned.ipa Payload
+          shasum -a 256 Minis-1.17-WorkBuddy-unsigned.ipa > Minis-1.17-WorkBuddy-unsigned.ipa.sha256
     artifacts:
-      - base/out/Minis-1.16-WorkBuddy-unsigned.ipa
-      - base/out/Minis-1.16-WorkBuddy-unsigned.ipa.sha256
+      - base/out/Minis-1.17-WorkBuddy-unsigned.ipa
+      - base/out/Minis-1.17-WorkBuddy-unsigned.ipa.sha256
